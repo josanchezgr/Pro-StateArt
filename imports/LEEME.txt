@@ -1,0 +1,23 @@
+IMPORTAR BÚSQUEDAS MANUALES (RIS)
+=================================
+
+Para bases sin API abierta (Web of Science, ACM, IEEE, Wiley, Sage, Taylor & Francis, ...):
+
+1. Abre el dashboard > pestaña "Ecuación de búsqueda" y copia la ecuación de esa base.
+2. Pégala en la búsqueda avanzada del sitio y exporta los resultados en formato RIS
+   (en Web of Science: Exportar > "RIS"; en ACM/IEEE/Wiley: Export Citations > RIS).
+3. Guarda el .ris en una subcarpeta con el nombre de la fuente:
+
+      imports/wos/busqueda1.ris
+      imports/acm/busqueda1.ris
+      imports/ieee/busqueda1.ris
+      imports/sciencedirect/...  imports/springer/...  imports/wiley/...  etc.
+
+   El nombre de la subcarpeta es la "Fuente" que verás en el dashboard.
+   Si usas el mismo nombre que una fuente automática (acm, ieee, wiley...), los registros se
+   suman a esa fuente.
+
+4. El worker lee esta carpeta en cada ejecución (o fuerza una: docker compose exec worker
+   python -m prostata.ingest --source imports). Los duplicados se descartan por DOI.
+
+También sirve un export RIS de Zotero (clic derecho en una colección > Exportar colección).

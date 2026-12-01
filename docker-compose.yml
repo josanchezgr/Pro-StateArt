@@ -1,0 +1,60 @@
+# Tres servicios, una sola imagen y un volumen compartido con la base SQLite:
+#   worker    → descarga y actualiza datos (carga inicial + cada INGEST_INTERVAL_HOURS)
+#   indexer   → vectoriza lo nuevo para la búsqueda semántica
+#   dashboard → muestra los datos en http://localhost:8501
+#
+# Variables opcionales en un archivo .env junto a este (ver .env.example).
+
+x-common: &common
+  image: prostata-observatorio:latest
+  restart: unless-stopped
+  environment:
+    DB_PATH: /data/prostata.db
+    CONTACT_EMAIL: ${CONTACT_EMAIL:-}
+    NCBI_API_KEY: ${NCBI_API_KEY:-}
+  volumes:
+    - prostata_data:/data
+
+services:
+  worker:
+    <<: *common
+    command: ["python", "-m", "prostata.scheduler"]
+    volumes:
+      - prostata_data:/data
+      - ./imports:/data/imports:ro     # archivos .ris exportados a mano (ver imports/LEEME.txt)
+    environment:
+      DB_PATH: /data/prostata.db
+      CONTACT_EMAIL: ${CONTACT_EMAIL:-}
+      NCBI_API_KEY: ${NCBI_API_KEY:-}
+      OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
+      SCOPUS_API_KEY: ${SCOPUS_API_KEY:-}
+      SCOPUS_INSTTOKEN: ${SCOPUS_INSTTOKEN:-}
+      INGEST_INTERVAL_HOURS: ${INGEST_INTERVAL_HOURS:-24}
+      INGEST_ON_START: "true"
+
+  indexer:             # genera los vectores de la búsqueda semántica (usa CPU mientras haya pendientes)
+    <<: *common
+    command: ["python", "-m", "prostata.indexer"]
+    environment:
+      DB_PATH: /data/prostata.db
+      INDEX_INTERVAL_MINUTES: ${INDEX_INTERVAL_MINUTES:-10}
+      INDEX_THREADS: ${INDEX_THREADS:-8}     # 0 = automático; baja el número si el equipo va lento
+    cpu_shares: 512    # cede CPU a los demás servicios cuando compiten
+    depends_on:
+      - worker
+
+  dashboard:
+    <<: *common
+    build: .          # solo este servicio construye la imagen; el worker la reutiliza
+    ports:
+      - "8501:8501"
+    depends_on:
+      - worker
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8501/_stcore/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  prostata_data:

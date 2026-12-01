@@ -1,0 +1,81 @@
+# Configuración del observatorio de próstata.
+# Cambia aquí qué se busca y de dónde; no hace falta tocar código.
+
+# ---------------------------------------------------------------------------
+# ECUACIÓN DE BÚSQUEDA (una sola, se traduce sola a la sintaxis de cada base)
+#   - Dentro de un bloque: términos unidos con OR.
+#   - Entre bloques: AND.
+#   - exclude: términos con NOT.
+# Ejemplo con dos conceptos (próstata Y inteligencia artificial): descomenta el 2.º bloque.
+# Para datasets (GEO, Zenodo) solo se usa el primer bloque.
+# Ver el resultado: python -m prostata.equations   (o la pestaña "Ecuación de búsqueda")
+# ---------------------------------------------------------------------------
+search:
+  concepts:
+    - [prostate, prostatic, prostatectomy, prostatitis]
+    # - [deep learning, machine learning, artificial intelligence, neural network]
+  exclude: []
+# Descriptores MeSH extra para PubMed (se suman al primer bloque).
+mesh_terms: ["Prostatic Diseases", "Prostate"]
+
+# Desde cuándo se carga el histórico: 1900-01-01 = cualquier fecha.
+# Si lo haces más antiguo que lo ya cargado, el worker descarga solo el tramo que falta.
+backfill_since: "1900-01-01"
+# En las ejecuciones incrementales se re-consulta este nº de días hacia atrás (cubre retrasos de indexación).
+overlap_days: 3
+
+sources:
+  pubmed:
+    enabled: true
+    max_items: 1000000
+  europepmc:        # preprints (bioRxiv/medRxiv...) y registros que PubMed no tiene
+    enabled: true
+    exclude_medline: true   # evita duplicar lo que ya trae PubMed
+    max_items: 500000
+  openalex:         # una sola consulta que cubre las editoriales de abajo (sin clave)
+    enabled: true
+    max_items: 500000
+    only_listed_publishers: true
+    # Claves: acm, ieee, jmir, mdpi, nature, sage, sciencedirect (Elsevier), springer,
+    #         taylorfrancis, wiley
+    publishers: [acm, ieee, jmir, mdpi, nature, sage, sciencedirect, springer, taylorfrancis, wiley]
+  scopus:           # solo corre si defines SCOPUS_API_KEY en .env
+    enabled: true
+    max_items: 20000
+    view: STANDARD  # COMPLETE trae resumen y palabras clave, pero exige acceso institucional
+  imports:          # lee archivos .ris que exportes a mano (Web of Science, ACM, etc.)
+    enabled: true
+  geo:              # datasets de expresión/omics (series GSE)
+    enabled: true
+    max_items: 100000
+  gdc:              # TCGA-PRAD y otros proyectos de próstata del GDC
+    enabled: true
+  cbioportal:       # estudios de próstata en cBioPortal
+    enabled: true
+  zenodo:           # datasets depositados en Zenodo
+    enabled: true
+    max_items: 20000
+
+# Filtros rápidos del dashboard. Cada tema = lista de palabras (coincide cualquiera).
+# Palabras de <=4 letras se buscan como palabra completa (psa, mri, bph...).
+topics:
+  "Diagnóstico y biomarcadores":
+    [PSA, prostate-specific antigen, biomarker, PSMA, PCA3, liquid biopsy, circulating tumor]
+  "Imagen (MRI / PET)":
+    [MRI, mpMRI, multiparametric, PI-RADS, PSMA PET, PET/CT, ultrasound, radiomics]
+  "Histopatología / Gleason":
+    [histopatholog, Gleason, ISUP, biopsy, whole slide, pathology, immunohistochemistry]
+  "Genómica y omics":
+    [genom, transcriptom, RNA-seq, mutation, TCGA, expression profiling, methylation, proteom, single-cell]
+  "Inteligencia artificial":
+    [deep learning, machine learning, artificial intelligence, neural network, convolutional, transformer, foundation model, large language model]
+  "Tratamiento":
+    [prostatectomy, radiotherapy, androgen deprivation, enzalutamide, abiraterone, docetaxel, brachytherapy, active surveillance]
+  "Cáncer resistente a castración":
+    [castration-resistant, castration resistant, CRPC, mCRPC]
+  "Hiperplasia benigna / prostatitis":
+    [benign prostatic hyperplasia, BPH, prostatitis, LUTS, lower urinary tract symptoms]
+
+# Etiquetas MeSH demasiado genéricas: se ocultan del gráfico de palabras clave.
+keyword_stoplist:
+  [humans, male, female, animals, mice, adult, aged, middle aged, aged 80 and over, young adult, retrospective studies, prospective studies, follow-up studies, treatment outcome, risk factors]

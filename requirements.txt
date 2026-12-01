@@ -1,0 +1,10 @@
+streamlit>=1.46,<2
+pandas>=2.1
+altair>=5
+requests>=2.31
+PyYAML>=6
+# búsqueda semántica (solo CPU, sin PyTorch)
+numpy>=1.26
+onnxruntime>=1.18
+tokenizers>=0.19
+huggingface_hub>=0.23
