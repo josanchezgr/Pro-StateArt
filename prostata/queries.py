@@ -109,13 +109,17 @@ def totals(conn, f: Filters) -> dict:
     return {"total": row["n"] or 0, "articles": row["a"] or 0, "datasets": row["d"] or 0, "new7": new7}
 
 
-def monthly(conn, f: Filters) -> pd.DataFrame:
+def yearly(conn, f: Filters) -> pd.DataFrame:
+    # Por año y no por mes: muchos registros solo traen el año y quedan fechados el 1 de enero.
     where, params = build_where(f)
-    df = pd.read_sql_query(
-        f"SELECT substr({DATE_EFF}, 1, 7) AS mes, kind AS tipo, COUNT(*) AS n "
-        f"FROM items{where} GROUP BY mes, tipo ORDER BY mes", conn, params=params)
-    df["mes"] = pd.to_datetime(df["mes"] + "-01", errors="coerce")
-    return df.dropna(subset=["mes"])
+    return pd.read_sql_query(
+        f"SELECT CAST(substr({DATE_EFF}, 1, 4) AS INTEGER) AS anio, kind AS tipo, COUNT(*) AS n "
+        f"FROM items{where} GROUP BY anio, tipo ORDER BY anio", conn, params=params)
+
+
+def keyword_key(keyword: str) -> str:
+    """Iguala mayúsculas, tildes y puntuación: 'Aged, 80 and over' = 'aged 80 and over'."""
+    return norm(keyword)
 
 
 def by_source(conn, f: Filters) -> pd.DataFrame:
@@ -130,13 +134,20 @@ def by_source(conn, f: Filters) -> pd.DataFrame:
 
 def top_keywords(conn, f: Filters, stop: set[str], top: int = 25) -> pd.DataFrame:
     where, params = build_where(f)
-    c: Counter = Counter()
+    raw: Counter = Counter()
     for (kw,) in conn.execute(f"SELECT keywords FROM items{where}", params):
-        for k in (kw or "").split("; "):
-            k = k.strip()
-            if k and k.lower() not in stop:
-                c[k] += 1
-    return pd.DataFrame(c.most_common(top), columns=["palabra clave", "n"])
+        raw.update((kw or "").split("; "))
+    # Se unen las variantes ("Prostate cancer" / "prostate cancer") y se muestra la más usada.
+    stop_keys = {keyword_key(s) for s in stop}
+    total: Counter = Counter()
+    label: dict[str, str] = {}
+    for text, n in raw.most_common():
+        key = keyword_key(text)
+        if key and key not in stop_keys:
+            total[key] += n
+            label.setdefault(key, text.strip())
+    return pd.DataFrame([(label[k], n) for k, n in total.most_common(top)],
+                        columns=["palabra clave", "n"])
 
 
 def list_items(conn, f: Filters, limit: int = 1000) -> pd.DataFrame:

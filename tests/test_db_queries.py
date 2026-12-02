@@ -63,7 +63,7 @@ def test_kind_source_date_filters(conn):
 
 def test_aggregates(conn):
     f = Filters()
-    assert q.monthly(conn, f)["n"].sum() == 4
+    assert q.yearly(conn, f)["n"].sum() == 4
     assert set(q.by_source(conn, f)["fuente"]) == {"PubMed", "GEO"}
     kw = q.top_keywords(conn, f, stop={"humans"})
     assert "Humans" not in set(kw["palabra clave"]) and "Male" in set(kw["palabra clave"])

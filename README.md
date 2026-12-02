@@ -29,7 +29,7 @@ Los duplicados se eliminan: un mismo artículo que llega por PubMed y por Europe
 
 ## Búsqueda semántica
 
-La pestaña **"Búsqueda semántica"** recibe una consulta en lenguaje natural (español o inglés) y ordena los registros por parecido de significado con su título y resumen. Respeta los filtros de la barra lateral.
+La pestaña **"🔎 Preguntar"** recibe una consulta en lenguaje natural (español o inglés) y ordena los registros por parecido de significado con su título y resumen. Respeta los filtros de la barra lateral.
 
 - Modelo: `intfloat/multilingual-e5-small` con ONNX Runtime, en CPU. Se descarga solo la primera vez (unos 500 MB).
 - El servicio `indexer` genera los vectores, empezando por lo más reciente. La búsqueda funciona mientras avanza.
@@ -38,6 +38,10 @@ La pestaña **"Búsqueda semántica"** recibe una consulta en lenguaje natural (
 - Sin Docker: `python -m prostata.indexer`.
 - Los vectores viven en `embeddings_e5small.db`, junto a la base principal. Se pueden borrar (se regeneran); es obligatorio hacerlo si cambias de modelo.
 - Es un ranking, no un filtro exacto: no reemplaza la ecuación de búsqueda de una revisión sistemática.
+
+## Análisis
+
+La pestaña **"Análisis"** respeta los filtros laterales: evolución y cruce de temas, palabras clave emergentes, revistas y autores, tipos de publicación (PubMed), datasets por tipo y organismo, y un mapa semántico (muestra de registros indexados, t-SNE y k-means). Cada vista se calcula al elegirla y queda en caché una hora; la de temas es la más lenta (cerca de un minuto con todo el corpus).
 
 ## Ecuación de búsqueda
 

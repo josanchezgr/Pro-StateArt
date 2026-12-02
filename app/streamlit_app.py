@@ -11,11 +11,13 @@ from datetime import date, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import altair as alt  # noqa: E402
 import numpy as np  # noqa: E402
 import streamlit as st  # noqa: E402
 
+import analysis_tab  # noqa: E402
+import charts  # noqa: E402
 from prostata import equations, semantic  # noqa: E402
 from prostata import queries as q  # noqa: E402
 from prostata.config import get_db_path, load_config  # noqa: E402
@@ -59,8 +61,8 @@ def c_totals(_db, f):
 
 
 @st.cache_data(ttl=TTL, show_spinner=False)
-def c_monthly(_db, f):
-    return _run(q.monthly, f)
+def c_yearly(_db, f):
+    return _run(q.yearly, f)
 
 
 @st.cache_data(ttl=TTL, show_spinner=False)
@@ -245,41 +247,40 @@ if tot["total"] == 0:
     st.dataframe(c_runs(DB), hide_index=True, width="stretch")
     st.stop()
 
-tab_sum, tab_list, tab_sem, tab_eq, tab_ops = st.tabs(
-    ["Resumen", "Listado", "Búsqueda semántica", "Ecuación de búsqueda", "Estado de la ingesta"])
+tab_sem, tab_sum, tab_an, tab_list, tab_eq, tab_ops = st.tabs(
+    ["🔎 Preguntar", "Resumen", "Análisis", "Listado", "Ecuación de búsqueda", "Estado de la ingesta"])
 
 # ---------- resumen ----------
 with tab_sum:
-    mdf = c_monthly(DB, fd)
-    if not mdf.empty:
-        st.subheader("Publicaciones por mes")
-        chart = alt.Chart(mdf).mark_bar().encode(
-            x=alt.X("mes:T", title=None),
-            y=alt.Y("n:Q", title="Registros"),
-            color=alt.Color("tipo:N", title="Tipo",
-                            scale=alt.Scale(domain=["article", "dataset"],
-                                            range=["#2a6f97", "#e07a1f"])),
-            tooltip=["mes:T", "tipo:N", "n:Q"],
-        ).properties(height=260)
-        st.altair_chart(chart, width="stretch")
+    ydf = c_yearly(DB, fd)
+    if not ydf.empty:
+        st.subheader("Publicaciones por año")
+        this_year = date.today().year
+        future = int(ydf.loc[ydf["anio"] > this_year, "n"].sum())
+        st.caption(f"{this_year} está incompleto."
+                   + (f" No se muestran {future:,} registros fechados después de {this_year} "
+                      "(números de revista adelantados o errores de la fuente)." if future else ""))
+        charts.yearly(ydf, this_year)
+        charts.table_view(ydf)
 
     cl, cr = st.columns([3, 2])
     with cl:
         st.subheader("Palabras clave más frecuentes")
-        kdf = c_keywords(DB, fd, tuple(x.lower() for x in cfg.get("keyword_stoplist", [])))
+        kdf = c_keywords(DB, fd, tuple(cfg.get("keyword_stoplist", [])))
         if kdf.empty:
             st.caption("Sin etiquetas para este filtro.")
         else:
-            st.altair_chart(alt.Chart(kdf).mark_bar(color="#2a6f97").encode(
-                y=alt.Y("palabra clave:N", sort="-x", title=None),
-                x=alt.X("n:Q", title="Registros"),
-                tooltip=["palabra clave", "n"]).properties(height=520), width="stretch")
+            charts.bars(kdf, "palabra clave")
+            charts.table_view(kdf)
     with cr:
         st.subheader("Por fuente")
         sdf = c_sources(DB, fd)
-        st.altair_chart(alt.Chart(sdf).mark_bar(color="#6a994e").encode(
-            y=alt.Y("fuente:N", sort="-x", title=None), x=alt.X("n:Q", title="Registros"),
-            tooltip=["fuente", "n"]).properties(height=260), width="stretch")
+        charts.bars(sdf, "fuente")
+        charts.table_view(sdf)
+
+# ---------- análisis ----------
+with tab_an:
+    analysis_tab.render(DB, fd, cfg, vector_index)
 
 # ---------- listado ----------
 with tab_list:

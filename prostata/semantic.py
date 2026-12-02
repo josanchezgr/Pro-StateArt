@@ -186,6 +186,16 @@ class VectorIndex:
                 conn.close()
             return len(self)
 
+    def sample(self, n: int, allowed: np.ndarray | None = None,
+               seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
+        """Muestra aleatoria (reproducible) de ids y vectores."""
+        with self._lock:
+            ids, vecs = self.ids, self.vecs
+        pool = np.arange(len(ids)) if allowed is None else np.flatnonzero(np.isin(ids, allowed))
+        if len(pool) > n:
+            pool = np.sort(np.random.default_rng(seed).choice(pool, n, replace=False))
+        return ids[pool], vecs[pool]
+
     def search(self, qvec: np.ndarray, top: int = 50,
                allowed: np.ndarray | None = None) -> list[tuple[int, float]]:
         """(id, similitud) de los más parecidos; `allowed` restringe a esos ids."""
