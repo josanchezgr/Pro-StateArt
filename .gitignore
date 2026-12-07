@@ -3,9 +3,17 @@ data/
 *.db
 *.db-wal
 *.db-shm
-# exportes manuales (WoS, etc.): su licencia puede no permitir publicarlos
-imports/**/*.ris
 __pycache__/
 *.pyc
 .pytest_cache/
 .venv/
+
+# respaldo: solo se sube backup.tar.gz (por Git LFS); las bases sin comprimir no
+backup/
+
+# pruebas y dependencias de desarrollo: solo en la máquina local
+tests/
+requirements-dev.txt
+
+# archivos .ris importados a mano: solo en la máquina local
+imports/

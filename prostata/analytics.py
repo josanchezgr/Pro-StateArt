@@ -211,16 +211,22 @@ def semantic_map(conn, ids: np.ndarray, vecs: np.ndarray, stop: set[str], k: int
     labels = KMeans(n_clusters=k, n_init=10, random_state=seed).fit_predict(reduced)
     xy = TSNE(n_components=2, perplexity=min(30, (n - 1) / 3), init="pca",
               random_state=seed).fit_transform(reduced)
+    return _describe_groups(conn, ids, labels, xy, stop)
 
+
+def _describe_groups(conn, ids: np.ndarray, labels: np.ndarray, xy: np.ndarray,
+                     stop: set[str]) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Puntos (id, x, y, grupo, titulo, anio) y grupos descritos por sus etiquetas distintivas."""
+    n = len(ids)
     marks = ",".join("?" * n)
     meta = {r[0]: r[1:] for r in conn.execute(
         f"SELECT id, title, {YEAR}, keywords FROM items WHERE id IN ({marks})", [int(i) for i in ids])}
     # Grupos numerados del más grande al más pequeño.
     order = {old: new for new, (old, _) in enumerate(Counter(labels.tolist()).most_common(), 1)}
     points = pd.DataFrame(
-        [(float(x), float(y), order[int(g)], meta[int(i)][0], meta[int(i)][1])
+        [(int(i), float(x), float(y), order[int(g)], meta[int(i)][0], meta[int(i)][1])
          for i, g, (x, y) in zip(ids, labels, xy) if int(i) in meta],
-        columns=["x", "y", "grupo", "titulo", "anio"])
+        columns=["id", "x", "y", "grupo", "titulo", "anio"])
 
     stop_keys = {keyword_key(s) for s in stop}
     overall: Counter = Counter()
@@ -247,3 +253,32 @@ def semantic_map(conn, ids: np.ndarray, vecs: np.ndarray, stop: set[str], k: int
         groups.append((g, size, " · ".join(words) or "(sin etiquetas)",
                        float(part["x"].median()), float(part["y"].median())))
     return points, pd.DataFrame(groups, columns=["grupo", "registros", "temas", "x", "y"])
+
+
+def results_map(conn, ids: np.ndarray, vecs: np.ndarray, sims: np.ndarray, stop: set[str],
+                k: int = 4, seed: int = 0, inner: float = 0.15) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Mapa solo de los resultados de una búsqueda, con la consulta en el origen (0, 0).
+
+    - Distancia al origen: sale de la similitud con la consulta, así que el orden es exacto
+      (el más parecido, el más cercano). Se reparte entre `inner` y 1 para aprovechar el
+      espacio: todos los resultados están a distancias muy parecidas de la consulta.
+    - Dirección: la de cada resultado en las dos direcciones principales (PCA) de los
+      resultados, así los parecidos entre sí quedan del mismo lado.
+    Los resultados se agrupan por subtema con k-means.
+    """
+    from sklearn.cluster import KMeans            # importación diferida: solo para el mapa
+
+    vecs = vecs.astype(np.float64)
+    sims = np.asarray(sims, dtype=np.float64)
+    centered = vecs - vecs.mean(axis=0)
+    _, _, vt = np.linalg.svd(centered, full_matrices=False)
+    flat = centered @ vt[:2].T                    # PCA: las dos direcciones principales
+    angle = np.arctan2(flat[:, 1], flat[:, 0])
+    spread = sims.max() - sims.min()
+    radius = inner + (1 - inner) * ((sims.max() - sims) / spread if spread > 0 else 0.5)
+    xy = np.column_stack([radius * np.cos(angle), radius * np.sin(angle)])
+    k = min(k, max(1, len(ids) // 8))
+    labels = (KMeans(n_clusters=k, n_init=10, random_state=seed).fit_predict(vecs) if k > 1
+              else np.zeros(len(ids), dtype=int))
+    return _describe_groups(conn, ids, labels, xy, stop)
+

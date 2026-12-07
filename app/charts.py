@@ -83,15 +83,80 @@ def heatmap(df: pd.DataFrame, names: list[str]) -> None:
     show((cells + text).properties(height=460))
 
 
-def semantic_map(points: pd.DataFrame, groups: pd.DataFrame, highlight: int | None) -> None:
-    color = (alt.value(BLUE) if highlight is None else
-             alt.condition(alt.datum.grupo == highlight, alt.value(ORANGE), alt.value(MUTED)))
+def semantic_map(points: pd.DataFrame, groups: pd.DataFrame | None, highlight: int | None) -> None:
+    """Mapa t-SNE. Con `groups=None` se dibujan solo los puntos, sin grupos; con grupos, cada
+    uno de un color (o, si se resalta uno, ese en naranja y el resto en gris)."""
+    if groups is None:
+        color = alt.value(BLUE)
+    elif highlight is None:
+        color = alt.Color("grupo:N", title="Grupo", legend=alt.Legend(orient="top"),
+                          scale=alt.Scale(scheme="tableau10" if len(groups) <= 10 else "tableau20"))
+    else:
+        color = alt.condition(alt.datum.grupo == highlight, alt.value(ORANGE), alt.value(MUTED))
     axis = dict(title=None, axis=None, scale=alt.Scale(zero=False))
+    tooltip = [alt.Tooltip("titulo:N", title="Título"), alt.Tooltip("anio:Q", title="Año")]
+    if groups is not None:
+        tooltip.append(alt.Tooltip("grupo:Q", title="Grupo"))
     dots = alt.Chart(points).mark_circle(size=28, opacity=0.6).encode(
-        x=alt.X("x:Q", **axis), y=alt.Y("y:Q", **axis), color=color,
-        tooltip=[alt.Tooltip("titulo:N", title="Título"), alt.Tooltip("anio:Q", title="Año"),
-                 alt.Tooltip("grupo:Q", title="Grupo")])
+        x=alt.X("x:Q", **axis), y=alt.Y("y:Q", **axis), color=color, tooltip=tooltip)
+    if groups is None:
+        show(dots.properties(height=620).interactive())
+        return
     centers = alt.Chart(groups).encode(x="x:Q", y="y:Q", tooltip=["grupo:Q", "temas:N", "registros:Q"])
     badge = centers.mark_circle(size=520, color="#191919", opacity=0.9)
     number = centers.mark_text(color="white", fontWeight="bold", fontSize=13).encode(text="grupo:Q")
     show((dots + badge + number).properties(height=620).interactive())
+
+
+QUERY_PICK = "articulo"   # nombre de la selección que lee el dashboard
+
+
+def _pick():
+    # empty=False: sin selección, ningún punto lleva borde.
+    return alt.selection_point(name=QUERY_PICK, fields=["id"], on="click", clear="dblclick",
+                               empty=False)
+
+
+HIT_TOOLTIP = [alt.Tooltip("puesto:Q", title="Puesto"), alt.Tooltip("titulo:N", title="Título"),
+               alt.Tooltip("anio:Q", title="Año"),
+               alt.Tooltip("similitud:Q", format=".3f", title="Similitud")]
+
+
+GROUP_COLORS = [BLUE, "#2a9d8f", "#8e5bd0", "#d4a017"]   # un color por subtema (máx. 4)
+
+
+def results_map(points: pd.DataFrame, groups: pd.DataFrame | None, query: dict, key: str):
+    """Mapa de los resultados alrededor de la consulta (rombo).
+
+    `points` trae id, x, y, titulo, anio, grupo, puesto, similitud. Con `groups` se colorea
+    cada subtema y se marca su número; sin ellos, todos los puntos en azul.
+    Devuelve el evento de selección (clic en un punto).
+    """
+    import numpy as np
+
+    reach = float(np.hypot(points["x"] - query["x"], points["y"] - query["y"]).max() or 1) * 1.1
+    axis = dict(title=None, axis=None)
+    sx = alt.Scale(domain=[query["x"] - reach, query["x"] + reach], nice=False)
+    sy = alt.Scale(domain=[query["y"] - reach, query["y"] + reach], nice=False)
+    pick = _pick()
+    color = (alt.Color("grupo:N", title="Subtema", legend=alt.Legend(orient="top"),
+                       scale=alt.Scale(range=GROUP_COLORS)) if groups is not None
+             else alt.value(BLUE))
+    dots = alt.Chart(points).mark_circle(size=110, opacity=0.85, stroke="#191919").encode(
+        x=alt.X("x:Q", scale=sx, **axis), y=alt.Y("y:Q", scale=sy, **axis), color=color,
+        strokeWidth=alt.condition(pick, alt.value(2.5), alt.value(0)),
+        tooltip=HIT_TOOLTIP,
+    ).add_params(pick)
+    # La capa con la selección debe ir primero: si no, Vega-Lite falla y no dibuja nada.
+    chart = dots
+    if groups is not None:
+        centers = alt.Chart(groups).encode(x=alt.X("x:Q", scale=sx), y=alt.Y("y:Q", scale=sy),
+                                           tooltip=["grupo:Q", "temas:N", "registros:Q"])
+        chart += centers.mark_circle(size=380, color="#191919", opacity=0.55)
+        chart += centers.mark_text(color="white", fontWeight="bold", fontSize=11).encode(text="grupo:Q")
+    chart += alt.Chart(pd.DataFrame([query])).mark_point(
+        shape="diamond", size=420, filled=True, color=ORANGE, stroke="#191919", strokeWidth=1.5,
+    ).encode(x=alt.X("x:Q", scale=sx), y=alt.Y("y:Q", scale=sy),
+             tooltip=[alt.Tooltip("consulta:N", title="Tu consulta")])
+    return st.altair_chart(chart.properties(height=560), width="stretch", key=key,
+                           on_select="rerun", selection_mode=[QUERY_PICK])

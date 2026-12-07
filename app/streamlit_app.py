@@ -14,11 +14,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
 import streamlit as st  # noqa: E402
 
 import analysis_tab  # noqa: E402
 import charts  # noqa: E402
-from prostata import equations, semantic  # noqa: E402
+from prostata import analytics, semantic  # noqa: E402
 from prostata import queries as q  # noqa: E402
 from prostata.config import get_db_path, load_config  # noqa: E402
 from prostata.db import connect  # noqa: E402
@@ -76,11 +77,6 @@ def c_keywords(_db, f, stop):
 
 
 @st.cache_data(ttl=TTL, show_spinner=False)
-def c_list(_db, f, limit):
-    return _run(q.list_items, f, limit)
-
-
-@st.cache_data(ttl=TTL, show_spinner=False)
 def c_runs(_db):
     conn = _conn()
     try:
@@ -105,6 +101,55 @@ def c_semantic(db, f, question, top, n_vec):   # n_vec invalida la caché al cre
     ids = _run(q.filtered_ids, f)
     allowed = None if ids is None else np.array(ids, dtype=np.int64)
     return vector_index(db).search(embedder().query(question), top, allowed)
+
+
+@st.cache_data(ttl=TTL, show_spinner="Dibujando el mapa de la búsqueda…", max_entries=30)
+def c_results_map(hits: tuple, n_vec: int):
+    sim = dict(hits)
+    ids, vecs = vector_index(DB).vectors_for([i for i, _ in hits])
+    conn = _conn()
+    try:
+        return analytics.results_map(conn, ids, vecs, np.array([sim[int(i)] for i in ids]),
+                                     set(cfg.get("keyword_stoplist", [])))
+    finally:
+        conn.close()
+
+
+def search_map(question: str, hits: list[tuple[int, float]], n_vec: int, key: str):
+    """Mapa de los resultados alrededor de la consulta. Clic = ficha del registro."""
+    if len(hits) < 3:
+        return
+    points, groups = c_results_map(tuple(hits), n_vec)
+    rank = {i: n for n, (i, _) in enumerate(hits, 1)}
+    sim = dict(hits)
+    points = points.assign(puesto=points["id"].map(rank), similitud=points["id"].map(sim))
+
+    show_groups = st.toggle(
+        "Mostrar subtemas", value=False, key=f"grupos_{key}",
+        help="k-means reparte los resultados en grupos de registros parecidos entre sí; cada "
+             "grupo se describe con sus etiquetas más distintivas (las que aparecen mucho más en "
+             "ese grupo que en el resto de los resultados). Es una ayuda automática, no una "
+             "clasificación oficial.")
+    st.caption(
+        f"Solo los {len(points)} resultados alrededor de tu consulta (rombo naranja). "
+        "**Cuanto más cerca del rombo, más parecido a la consulta**: el orden de distancia es "
+        "exactamente el de la similitud (escala ampliada, porque todos están a distancias muy "
+        "parecidas). La dirección agrupa los resultados parecidos entre sí, así que cada subtema "
+        "queda de un lado. **Haz clic en un punto** para ver su ficha "
+        "(doble clic para quitar la selección).")
+    event = charts.results_map(points, groups if show_groups else None,
+                               {"x": 0.0, "y": 0.0, "consulta": question}, f"map_{key}")
+    if show_groups:
+        st.dataframe(groups[["grupo", "registros", "temas"]].rename(
+            columns={"grupo": "Subtema", "registros": "Resultados", "temas": "Etiquetas distintivas"}),
+            hide_index=True, width="stretch")
+    sel = (event.selection.get(charts.QUERY_PICK) if event and event.selection else None) or []
+    if not sel or sel[0].get("id") is None:
+        st.caption("Haz clic en un punto del mapa para ver su ficha.")
+        return
+    pid = int(sel[0]["id"])
+    with st.container(border=True):
+        show_item(pid, f"Resultado n.º {rank[pid]} · similitud {sim[pid]:.3f}")
 
 
 # ---------- tabla de resultados con detalle ----------
@@ -140,13 +185,20 @@ def results_table(df, key: str, file_prefix: str):
     if not rows or rows[0] >= len(df):
         st.caption("Selecciona una fila para ver el resumen.")
         return
+    st.divider()
+    show_item(int(df.iloc[rows[0]]["id"]))
+
+
+def show_item(item_id: int, extra: str = "") -> None:
+    """Ficha de un registro: título, datos, resumen, etiquetas y enlaces."""
     conn = _conn()
     try:
-        item = q.get_item(conn, int(df.iloc[rows[0]]["id"]))
+        item = q.get_item(conn, item_id)
     finally:
         conn.close()
     if item:
-        st.divider()
+        if extra:
+            st.caption(extra)
         st.markdown(f"### {item['title']}")
         st.caption(" · ".join(x for x in [
             KIND_NAMES.get(item["kind"], ""), item.get("journal") or "",
@@ -184,7 +236,9 @@ if sb.button("↻ Refrescar datos", width="stretch"):
 kinds_sel = sb.multiselect("Tipo", list(KIND_LABELS), default=list(KIND_LABELS))
 # Todas las fuentes conocidas (aunque aún no tengan datos) + cualquier carpeta de imports/.
 counts = meta["source_counts"]
-src_opts = sorted(set(meta["sources"]) | (set(q.SOURCE_LABELS) - {"demo", "imports"}),
+# OpenAlex no aparece: sus registros se guardan con el nombre de la editorial. WoS solo llega
+# con archivos importados a mano; si los hay, entra por meta["sources"].
+src_opts = sorted(set(meta["sources"]) | (set(q.SOURCE_LABELS) - {"demo", "imports", "openalex", "wos"}),
                   key=lambda s: (-counts.get(s, 0), q.SOURCE_LABELS.get(s, s)))
 src_sel = sb.multiselect("Fuente", src_opts, default=[],
                          format_func=lambda s: f"{q.SOURCE_LABELS.get(s, s)} ({counts.get(s, 0):,})",
@@ -247,8 +301,7 @@ if tot["total"] == 0:
     st.dataframe(c_runs(DB), hide_index=True, width="stretch")
     st.stop()
 
-tab_sem, tab_sum, tab_an, tab_list, tab_eq, tab_ops = st.tabs(
-    ["🔎 Preguntar", "Resumen", "Análisis", "Listado", "Ecuación de búsqueda", "Estado de la ingesta"])
+tab_sem, tab_sum, tab_an = st.tabs(["🔎 Preguntar", "Resumen", "Análisis"])
 
 # ---------- resumen ----------
 with tab_sum:
@@ -282,14 +335,6 @@ with tab_sum:
 with tab_an:
     analysis_tab.render(DB, fd, cfg, vector_index)
 
-# ---------- listado ----------
-with tab_list:
-    LIMIT = 1000
-    ldf = c_list(DB, fd, LIMIT)
-    if tot["total"] > LIMIT:
-        st.caption(f"Mostrando los {LIMIT:,} más recientes de {tot['total']:,}. Afina los filtros para ver el resto.")
-    results_table(ldf, key="listado", file_prefix="prostata")
-
 # ---------- búsqueda semántica ----------
 with tab_sem:
     st.write("Describe lo que buscas, en español o en inglés. Se ordenan los registros por "
@@ -297,7 +342,7 @@ with tab_sem:
     with st.form("semantica", border=False):
         question = st.text_input("Consulta", placeholder="predicción de recurrencia bioquímica "
                                                          "a partir de resonancia magnética")
-        top_n = st.select_slider("Cuántos resultados", [20, 50, 100, 200], value=50)
+        top_n = st.slider("Cuántos resultados", 10, 200, 50, step=10)
         st.form_submit_button("Buscar", type="primary")
     try:
         index = vector_index(DB)
@@ -326,23 +371,14 @@ with tab_sem:
                     sdf_hits.insert(0, "similitud", sdf_hits["id"].map(dict(hits)).round(3))
                     st.caption("La similitud solo sirve para ordenar: siempre aparecen resultados, "
                                "aunque ninguno trate exactamente el tema.")
-                    # La clave cambia con la consulta para no arrastrar la fila seleccionada.
-                    results_table(sdf_hits, key=f"sem_{abs(hash((question, top_n, str(fd))))}",
-                                  file_prefix="prostata_semantica")
+                    # La clave cambia con la consulta para no arrastrar la selección anterior.
+                    qkey = f"sem_{abs(hash((question, top_n, str(fd))))}"
+                    st.subheader("Tus resultados en el espacio del modelo")
+                    try:
+                        search_map(question.strip(), hits, n_vec, qkey)
+                    except ImportError:
+                        st.caption("El mapa necesita scikit-learn: `pip install -r requirements.txt`.")
+                    st.subheader("Resultados")
+                    results_table(sdf_hits, key=qkey, file_prefix="prostata_semantica")
     except ImportError:
         st.error("Faltan las librerías de la búsqueda semántica: `pip install -r requirements.txt`.")
-
-# ---------- ecuación de búsqueda ----------
-with tab_eq:
-    st.write("Una sola ecuación (se edita en `config.yaml`, sección `search`) traducida a la "
-             "sintaxis de cada base. Cópiala para búsquedas manuales o para reproducir la revisión.")
-    for e in equations.all_equations(cfg):
-        with st.expander(e["label"]):
-            st.code(e["equation"], language=None, wrap_lines=True)
-            if e["note"]:
-                st.caption(e["note"])
-
-# ---------- operación ----------
-with tab_ops:
-    st.write("Últimas ejecuciones del worker de ingesta:")
-    st.dataframe(c_runs(DB), hide_index=True, width="stretch")

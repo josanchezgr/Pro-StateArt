@@ -196,6 +196,14 @@ class VectorIndex:
             pool = np.sort(np.random.default_rng(seed).choice(pool, n, replace=False))
         return ids[pool], vecs[pool]
 
+    def vectors_for(self, ids) -> tuple[np.ndarray, np.ndarray]:
+        """Vectores de esos ids (se omiten los que no están indexados), en el mismo orden."""
+        with self._lock:
+            pos = [(int(i), self._pos.get(int(i))) for i in ids]
+            pos = [(i, p) for i, p in pos if p is not None]
+            return (np.array([i for i, _ in pos], dtype=np.int64),
+                    self.vecs[[p for _, p in pos]] if pos else np.empty((0, DIM), np.float32))
+
     def search(self, qvec: np.ndarray, top: int = 50,
                allowed: np.ndarray | None = None) -> list[tuple[int, float]]:
         """(id, similitud) de los más parecidos; `allowed` restringe a esos ids."""

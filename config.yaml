@@ -8,7 +8,7 @@
 #   - exclude: términos con NOT.
 # Ejemplo con dos conceptos (próstata Y inteligencia artificial): descomenta el 2.º bloque.
 # Para datasets (GEO, Zenodo) solo se usa el primer bloque.
-# Ver el resultado: python -m prostata.equations   (o la pestaña "Ecuación de búsqueda")
+# Ver el resultado: python -m prostata.equations
 # ---------------------------------------------------------------------------
 search:
   concepts:
@@ -41,10 +41,12 @@ sources:
     publishers: [acm, ieee, jmir, mdpi, nature, sage, sciencedirect, springer, taylorfrancis, wiley]
   scopus:           # solo corre si defines SCOPUS_API_KEY en .env
     enabled: true
-    max_items: 20000
+    # ~440.000 resultados. Sin acceso institucional: 25 por petición y 20.000 peticiones por
+    # semana, así que la carga inicial puede repartirse en más de una semana (retoma sola).
+    max_items: 600000
     view: STANDARD  # COMPLETE trae resumen y palabras clave, pero exige acceso institucional
-  imports:          # lee archivos .ris que exportes a mano (Web of Science, ACM, etc.)
-    enabled: true
+  imports:          # archivos .ris exportados a mano (Web of Science, ACM...): desactivado
+    enabled: false
   geo:              # datasets de expresión/omics (series GSE)
     enabled: true
     max_items: 100000

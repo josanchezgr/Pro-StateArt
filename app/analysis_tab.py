@@ -165,6 +165,14 @@ def _semantic_map(db, fd, stop, get_index):
         st.info("Todavía no hay suficientes registros indexados que cumplan los filtros.")
         return
     points, groups = result
+    show_groups = st.toggle(
+        "Mostrar grupos", value=True,
+        help="Los grupos los arma k-means con los vectores: junta los registros parecidos. "
+             "Se numeran del más grande al más pequeño y se describen con sus etiquetas más "
+             "distintivas (mucho más frecuentes en el grupo que en el resto).")
+    if not show_groups:
+        charts.semantic_map(points, None, None)
+        return
     pick = st.selectbox("Resaltar un grupo", [None] + list(groups["grupo"]),
                         format_func=lambda g: "Ninguno" if g is None else
                         f"{g}. {groups.set_index('grupo').loc[g, 'temas']}")

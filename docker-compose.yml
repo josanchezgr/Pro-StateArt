@@ -19,9 +19,6 @@ services:
   worker:
     <<: *common
     command: ["python", "-m", "prostata.scheduler"]
-    volumes:
-      - prostata_data:/data
-      - ./imports:/data/imports:ro     # archivos .ris exportados a mano (ver imports/LEEME.txt)
     environment:
       DB_PATH: /data/prostata.db
       CONTACT_EMAIL: ${CONTACT_EMAIL:-}
