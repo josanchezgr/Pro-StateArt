@@ -5,7 +5,7 @@ Se define una sola vez en config.yaml (sección `search`):
               y los bloques entre sí con AND.
   - exclude:  términos que se excluyen (NOT).
 
-Uso:  python -m prostata.equations     (imprime la ecuación para cada base)
+Uso:  python -m prostata.equations [--organ citologia]   (imprime la ecuación para cada base)
 """
 from __future__ import annotations
 
@@ -119,7 +119,14 @@ def all_equations(cfg: dict) -> list[dict]:
 
 
 if __name__ == "__main__":
-    from .config import load_config
+    import argparse
 
-    for e in all_equations(load_config()):
-        print(f"== {e['label']}\n{e['equation']}\n   {e['note']}\n")
+    from .config import list_organs, load_config
+
+    organs = list_organs()
+    ap = argparse.ArgumentParser(description="Imprime la ecuación de cada base para un órgano/tema.")
+    ap.add_argument("--organ", nargs="*", choices=list(organs), help="por defecto, todos")
+    for organ in ap.parse_args().organ or organs:
+        print(f"######## {organs[organ]} ({organ})\n")
+        for e in all_equations(load_config(organ)):
+            print(f"== {e['label']}\n{e['equation']}\n   {e['note']}\n")

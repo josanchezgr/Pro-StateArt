@@ -1,4 +1,4 @@
-"""Dashboard dinámico de artículos y datasets de próstata.
+"""Dashboard dinámico de artículos y datasets, por órgano/tema (selector arriba).
 
 Lee la base SQLite que mantiene el worker. Los resultados se cachean 5 minutos:
 cuando el worker agrega algo nuevo, aparece solo en la siguiente recarga.
@@ -21,17 +21,45 @@ import analysis_tab  # noqa: E402
 import charts  # noqa: E402
 from prostata import analytics, semantic  # noqa: E402
 from prostata import queries as q  # noqa: E402
-from prostata.config import get_db_path, load_config  # noqa: E402
-from prostata.db import connect  # noqa: E402
+from prostata.config import get_db_path, list_organs, load_config  # noqa: E402
+from prostata.db import connect, needs_migration  # noqa: E402
 from prostata.queries import Filters  # noqa: E402
 
 TTL = 300
 KIND_LABELS = {"Artículos": "article", "Datasets": "dataset"}
 KIND_NAMES = {"article": "Artículo", "dataset": "Dataset"}
+ALL = "__todos__"
 
-st.set_page_config(page_title="Observatorio de próstata", page_icon="🔬", layout="wide")
-cfg = load_config()
+st.set_page_config(page_title="Observatorio", page_icon="🔬", layout="wide")
+ORGANS = list_organs()
 DB = get_db_path()
+
+
+@st.cache_resource(show_spinner="Actualizando la estructura de la base…")
+def ensure_schema(db: str) -> None:
+    """Una base de la versión anterior (sin columna de órgano) se migra una vez al abrir."""
+    if not Path(db).exists():
+        return
+    conn = connect(db, readonly=True)
+    try:
+        pending = needs_migration(conn)
+    finally:
+        conn.close()
+    if pending:
+        connect(db).close()   # abrir en escritura aplica la migración
+
+
+def config_for(organ: str) -> dict:
+    """Config del órgano; con "Todos", la del primero con los temas rápidos de todos juntos."""
+    if organ != ALL:
+        return load_config(organ)
+    cfg_all = load_config(next(iter(ORGANS)))
+    topics: dict[str, list] = {}
+    for key in ORGANS:
+        for name, words in load_config(key)["topics"].items():
+            topics[name] = list(dict.fromkeys(topics.get(name, []) + list(words)))
+    cfg_all.update(topics=topics, organ=None, organ_name="Todos los temas")
+    return cfg_all
 
 
 # ---------- acceso a datos (cacheado) ----------
@@ -40,10 +68,19 @@ def _conn():
 
 
 @st.cache_data(ttl=TTL, show_spinner=False)
-def c_meta(_db: str):
+def c_meta(_db: str, organ: str | None):
     conn = _conn()
     try:
-        return q.meta(conn) if q.has_data(conn) else None
+        return q.meta(conn, organ) if q.has_data(conn) else None
+    finally:
+        conn.close()
+
+
+@st.cache_data(ttl=TTL, show_spinner=False)
+def c_organ_counts(_db: str):
+    conn = _conn()
+    try:
+        return q.organ_counts(conn) if q.has_data(conn) else {}
     finally:
         conn.close()
 
@@ -77,10 +114,10 @@ def c_keywords(_db, f, stop):
 
 
 @st.cache_data(ttl=TTL, show_spinner=False)
-def c_runs(_db):
+def c_runs(_db, organ: str | None):
     conn = _conn()
     try:
-        return q.recent_runs(conn)
+        return q.recent_runs(conn, organ=organ)
     finally:
         conn.close()
 
@@ -212,18 +249,36 @@ def show_item(item_id: int, extra: str = "") -> None:
         st.markdown(" · ".join(links))
 
 
+# ---------- selector de órgano/tema ----------
+ensure_schema(DB)
+organ_counts = c_organ_counts(DB) if Path(DB).exists() else {}
+organ_opts = list(ORGANS) + ([ALL] if len(ORGANS) > 1 else [])
+sel_col, _ = st.columns([1, 2])
+organ_sel = sel_col.selectbox(
+    "Órgano / tema", organ_opts, key="organ",
+    format_func=lambda o: ("Todos" if o == ALL else ORGANS[o])
+    + (f" ({organ_counts.get(o, 0):,})" if o != ALL and organ_counts else ""),
+    help="Cada órgano tiene su propia ecuación de búsqueda y sus temas rápidos (config.yaml). "
+         "Entre paréntesis, cuántos registros tiene. Un artículo que traen dos búsquedas "
+         "aparece en ambas.")
+cfg = config_for(organ_sel)
+ORGAN = cfg["organ"]                       # None = todos
+TITLE = f"🔬 Observatorio · {cfg['organ_name']}"
+
 # ---------- estado inicial ----------
 if not Path(DB).exists():
-    st.title("🔬 Observatorio de próstata")
+    st.title(TITLE)
     st.warning(f"Todavía no existe la base de datos ({DB}). Ejecuta la ingesta: "
                "`python -m prostata.ingest` (o espera al worker de Docker).")
     st.stop()
 
-meta = c_meta(DB)
+meta = c_meta(DB, ORGAN)
 if meta is None:
-    st.title("🔬 Observatorio de próstata")
-    st.info("La base está vacía. La carga inicial puede tardar varios minutos; "
-            "recarga esta página cuando el worker avance.")
+    st.title(TITLE)
+    st.info(f"Todavía no hay registros de **{cfg['organ_name']}**. La carga inicial puede tardar "
+            "varios minutos (o días, si es un órgano recién agregado); recarga esta página cuando "
+            "el worker avance.")
+    st.dataframe(c_runs(DB, ORGAN), hide_index=True, width="stretch")
     st.stop()
 
 # ---------- barra lateral: filtros ----------
@@ -267,6 +322,7 @@ d_to = None if y1 == ymax else f"{y1}-12-31"
 added = sb.selectbox("Agregados al sistema", ["Cualquier momento", "Últimos 7 días", "Últimos 30 días"])
 split = lambda s: tuple(t.strip() for t in s.split(",") if t.strip())  # noqa: E731
 f = Filters(
+    organ=ORGAN,
     kinds=tuple(KIND_LABELS[k] for k in kinds_sel),
     sources=tuple(src_sel),
     date_from=d_from, date_to=d_to,
@@ -277,7 +333,7 @@ f = Filters(
 fd = asdict(f)
 
 # ---------- cabecera y KPIs ----------
-st.title("🔬 Observatorio de próstata")
+st.title(TITLE)
 last = meta["last_update"]
 st.caption(f"Última actualización automática: {last.replace('T', ' ')} UTC" if last
            else "Aún sin ejecuciones completas.")
@@ -298,7 +354,7 @@ if tot["total"] == 0:
     st.info(msg)
     st.caption("Los filtros se combinan con AND: tipo, fuente, tema, palabras clave, "
                "exclusiones, años y fecha de ingreso deben cumplirse a la vez.")
-    st.dataframe(c_runs(DB), hide_index=True, width="stretch")
+    st.dataframe(c_runs(DB, ORGAN), hide_index=True, width="stretch")
     st.stop()
 
 tab_sem, tab_sum, tab_an = st.tabs(["🔎 Preguntar", "Resumen", "Análisis"])
@@ -379,6 +435,6 @@ with tab_sem:
                     except ImportError:
                         st.caption("El mapa necesita scikit-learn: `pip install -r requirements.txt`.")
                     st.subheader("Resultados")
-                    results_table(sdf_hits, key=qkey, file_prefix="prostata_semantica")
+                    results_table(sdf_hits, key=qkey, file_prefix=f"{ORGAN or 'todos'}_semantica")
     except ImportError:
         st.error("Faltan las librerías de la búsqueda semántica: `pip install -r requirements.txt`.")

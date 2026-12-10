@@ -1,4 +1,7 @@
-"""GDC (NCI Genomic Data Commons): proyectos de próstata, p. ej. TCGA-PRAD."""
+"""GDC (NCI Genomic Data Commons): proyectos del órgano, p. ej. TCGA-PRAD para próstata.
+
+El sitio primario se toma de `gdc_primary_site` en la config del órgano.
+"""
 from __future__ import annotations
 
 import json
@@ -45,9 +48,14 @@ class GDCCollector(Collector):
     kind = "dataset"
     min_interval = 0.2
 
+    @classmethod
+    def skip_reason(cls, global_cfg: dict) -> str | None:
+        return None if global_cfg.get("gdc_primary_site") else "el órgano no define gdc_primary_site"
+
     def collect(self, since: date, until: date) -> Iterator[Item]:
         # Catálogo pequeño: se consulta completo en cada ejecución (idempotente).
-        filters = {"op": "in", "content": {"field": "primary_site", "value": ["Prostate Gland"]}}
+        sites = list(self.global_cfg.get("gdc_primary_site") or [])
+        filters = {"op": "in", "content": {"field": "primary_site", "value": sites}}
         data = self.http.get_json(URL, params={
             "filters": json.dumps(filters), "fields": FIELDS, "size": 200, "format": "JSON"})
         for h in (data.get("data") or {}).get("hits", []):

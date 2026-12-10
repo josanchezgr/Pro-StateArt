@@ -1,6 +1,7 @@
-# Observatorio de próstata
+# Observatorio de próstata (y otros órganos/temas)
 
-Dashboard que se actualiza solo con artículos y datasets sobre próstata. Tiene tres servicios que
+Dashboard que se actualiza solo con artículos y datasets por órgano o tema (hoy: próstata y
+citología cervicouterina; se agregan más en `config.yaml`). Tiene tres servicios que
 corren en Docker y comparten una base de datos SQLite:
 
 ```
@@ -44,7 +45,7 @@ Zenodo                            vectores para la búsqueda semántica
 **Software:**
 
 - [Docker](https://docs.docker.com/engine/install/) con el plugin `docker compose` (v2).
-- `git` y [`git-lfs`](https://git-lfs.com) (para descargar el respaldo de la base).
+- `git`.
 - Acceso a internet de salida (las APIs de las fuentes y Hugging Face, de donde se baja el modelo).
 
 En Ubuntu/Debian:
@@ -54,32 +55,33 @@ En Ubuntu/Debian:
 curl -fsSL https://get.docker.com | sudo sh
 sudo usermod -aG docker $USER      # cierra la sesión y vuelve a entrar para que tome efecto
 
-# git y Git LFS
-sudo apt-get install -y git git-lfs
-git lfs install                    # una vez por máquina
+# git
+sudo apt-get install -y git
 ```
 
-En Windows: Docker Desktop y Git for Windows (ya trae Git LFS); después `git lfs install`.
+En Windows: Docker Desktop y Git for Windows.
 
 ---
 
 ## 2. Instalar en un servidor con el respaldo (recomendado)
 
-El respaldo (`backup.tar.gz`, por Git LFS) trae la base con todo lo descargado y los vectores ya
-calculados. Así el servidor arranca en minutos en vez de pasar días descargando e indexando.
+El respaldo (`backup.tar.gz`) trae la base con todo lo descargado y los vectores ya calculados.
+Así el servidor arranca en minutos en vez de pasar días descargando e indexando. **No está en el
+repositorio**: se guarda en Google Drive (pide el enlace al responsable del proyecto).
 
 ### 2.1 Descargar el código y el respaldo
 
 ```bash
-git lfs install                    # si no lo hiciste ya en esta máquina
 git clone https://github.com/josanchezgr/Pro-StateArt.git prostata-dashboard
 cd prostata-dashboard
-git lfs pull                       # baja el respaldo real (si no, queda un archivo de texto pequeño)
-ls -lh backup.tar.gz               # debe pesar cientos de MB, no unos pocos bytes
 ```
 
-Si el repositorio es privado, `git clone` y `git lfs pull` piden usuario y un
+Si el repositorio es privado, `git clone` pide usuario y un
 [token de GitHub](https://github.com/settings/tokens) en lugar de la contraseña.
+
+Descarga `backup.tar.gz` de Google Drive y déjalo en la carpeta `prostata-dashboard/`. En un
+servidor sin navegador, bájalo en tu equipo y cópialo: `scp backup.tar.gz usuario@servidor:~/prostata-dashboard/`.
+Debe pesar cientos de MB (≈870 MB en diciembre de 2026): `ls -lh backup.tar.gz`.
 
 ### 2.2 Crear el archivo `.env`
 
@@ -178,35 +180,18 @@ docker compose exec -T worker rm /data/bk_prostata.db /data/bk_embeddings_e5smal
 tar -czf backup.tar.gz backup
 ```
 
-La carpeta `backup/` está en `.gitignore` (no se sube); solo se sube `backup.tar.gz`.
+Ni la carpeta `backup/` ni `backup.tar.gz` van al repositorio (están en `.gitignore`).
 El modelo (`/data/models`) no se respalda: se descarga solo.
 
-### 4.2 Subirlo a GitHub con Git LFS
+### 4.2 Subirlo a Google Drive
 
-GitHub rechaza archivos de más de 100 MB en un commit normal. `backup.tar.gz` va por
-**Git LFS**, ya configurado en `.gitattributes`:
-
-```bash
-git lfs install                          # una vez por máquina
-git add .gitattributes backup.tar.gz
-git commit -m "Respaldo de la base AAAA-MM-DD"
-git push
-git lfs ls-files                         # debe listar backup.tar.gz
-```
-
-Límites del plan gratuito de GitHub para LFS: **1 GB de almacenamiento y 1 GB de descarga al mes**.
-Con un respaldo de ≈700 MB:
-
-- Cada `git lfs pull` (por ejemplo, una instalación) gasta ≈700 MB de la cuota mensual.
-- Cada versión nueva del respaldo **suma** al almacenamiento (git guarda las anteriores). Para
-  subir una segunda versión hay que comprar más espacio o borrar las anteriores.
-
-Si se queda corto, alternativas: adjuntar el archivo a una *Release* de GitHub (hasta 2 GB por
-archivo, sin cuota de LFS) o copiarlo directo al servidor con `scp backup.tar.gz usuario@servidor:`.
+Sube `backup.tar.gz` a la carpeta compartida del proyecto en Google Drive, reemplazando la versión
+anterior (o con la fecha en el nombre, si quieres conservar varias). Comparte el enlace solo con
+quien vaya a instalar el sistema.
 
 > **Licencias.** La base incluye datos de Scopus y resúmenes con derechos de las editoriales. Las
-> condiciones de Elsevier no permiten redistribuir datos de Scopus: el repositorio que contenga el
-> respaldo debe ser **privado**.
+> condiciones de Elsevier no permiten redistribuir datos de Scopus: el respaldo debe quedar en una
+> carpeta **privada**, compartida solo con el equipo.
 
 > **OneDrive.** Si la carpeta del proyecto está en OneDrive, la carpeta `backup/` y el `.tar.gz`
 > (≈2,7 GB) se sincronizan. Borra `backup/` después de comprimir.
@@ -295,6 +280,20 @@ Los nombres distinguen mayúsculas: `SCOPUS_API_KEY`, no `Scopus_API_KEY`.
 
 ### 7.2 `config.yaml`
 
+Tiene dos partes: lo **común** a todos los órganos/temas y la sección **`organs:`**, con lo propio
+de cada uno. Hoy hay dos: `prostata` y `citologia` (citología cervicouterina).
+
+Común:
+
+- **`backfill_since`**: desde qué fecha se carga el histórico. Si lo haces más antiguo que lo ya
+  cargado, el worker descarga solo el tramo que falta.
+- **`overlap_days`**: días que se vuelven a consultar en cada pasada (cubre retrasos de indexación).
+- **`sources`**: cada fuente con `enabled` y `max_items` (tope por ejecución).
+- **`keyword_stoplist`**: etiquetas demasiado genéricas que se ocultan en los gráficos.
+
+Por órgano (`organs.<clave>`):
+
+- **`name`**: nombre en el selector del dashboard.
 - **`search`**: la ecuación de búsqueda, una sola, que se traduce a la sintaxis de cada base.
   Dentro de un bloque los términos van con OR; entre bloques, AND; `exclude` va con NOT.
   ```yaml
@@ -305,17 +304,31 @@ Los nombres distinguen mayúsculas: `SCOPUS_API_KEY`, no `Scopus_API_KEY`.
     exclude: [rat, mice]
   ```
   Para datasets (GEO, Zenodo) solo cuenta el primer bloque.
+  Para ver cómo queda en cada base: `python -m prostata.equations --organ citologia`.
 - **`mesh_terms`**: descriptores MeSH extra para PubMed.
-- **`backfill_since`**: desde qué fecha se carga el histórico. Si lo haces más antiguo que lo ya
-  cargado, el worker descarga solo el tramo que falta.
-- **`overlap_days`**: días que se vuelven a consultar en cada pasada (cubre retrasos de indexación).
-- **`sources`**: cada fuente con `enabled` y `max_items` (tope por ejecución).
+- **`gdc_primary_site`** y **`cbioportal_match`**: cómo reconocer los proyectos del órgano en GDC
+  y en cBioPortal. Si faltan, esas fuentes no corren para ese órgano.
 - **`topics`**: los "temas rápidos" del filtro lateral y de la vista Temas.
-- **`keyword_stoplist`**: etiquetas demasiado genéricas que se ocultan en los gráficos.
+- **`sources`** (opcional): cambia la config común de una fuente solo para ese órgano. Por ejemplo,
+  citología tiene Scopus apagado para no competir por la cuota semanal con la carga de próstata.
+
+**Agregar un órgano o tema**: copia un bloque de `organs:`, cambia la clave (sin tildes ni
+espacios, p. ej. `mama`) y la ecuación, reconstruye la imagen y reinicia el worker
+(`docker compose up -d --build`). El worker hace la carga inicial de ese órgano sin repetir la de
+los demás, y el órgano aparece en el selector de la parte superior del dashboard.
+
+- Todo queda en la misma base. Un artículo que traen dos búsquedas se guarda una vez y queda
+  marcado con ambos órganos (columna `organs`), así que aparece en los dos.
+- No cambies la clave de un órgano ya cargado: es la marca que llevan sus registros.
+- Una base de la versión anterior (sin órganos) se migra sola la primera vez que se abre: todo lo
+  cargado queda como `prostata` y cada fuente sigue desde donde iba.
 
 ---
 
 ## 8. Qué hace cada parte del dashboard
+
+**Selector de órgano/tema** (arriba): cambia todo el dashboard al órgano elegido, con sus temas
+rápidos. Entre paréntesis, cuántos registros tiene. "Todos" junta los órganos.
 
 **Filtros (barra lateral)**: tipo (artículo/dataset), fuente, temas rápidos, palabras clave
 (cualquiera/todas), excluir palabras, años de publicación y "agregados en los últimos 7/30 días".
@@ -355,8 +368,8 @@ ordenan por parecido de significado con su título y resumen.
 | OpenAlex | artículos | ACM, IEEE, JMIR, MDPI, Nature, Sage, ScienceDirect, SpringerNature, Taylor & Francis, Wiley (cada registro queda con el nombre de su editorial) | — |
 | Scopus | artículos | ≈440.000 resultados; sin acceso institucional no trae resumen | `SCOPUS_API_KEY` |
 | GEO | datasets | series de expresión y omics | — |
-| GDC | datasets | TCGA-PRAD y otros proyectos | — |
-| cBioPortal | datasets | estudios de próstata | — |
+| GDC | datasets | proyectos del órgano (TCGA-PRAD, TCGA-CESC…) | — |
+| cBioPortal | datasets | estudios del órgano | — |
 | Zenodo | datasets | datasets de grupos de investigación | — |
 
 - **Duplicados**: el mismo artículo llegado por varias fuentes se guarda una vez (se compara por
@@ -391,7 +404,8 @@ máquina de desarrollo. Para correrlas ahí: `pip install -r requirements-dev.tx
   fuera** (`set DB_PATH=C:\datos\prostata.db`): SQLite se lleva mal con la sincronización.
 - Otras variables: `CONFIG_PATH` (otro `config.yaml`), `EMBEDDINGS_PATH` (otra ubicación de los
   vectores), `IMPORTS_DIR` (otra carpeta de RIS).
-- Opciones de la ingesta: `--source pubmed geo` (solo esas), `--since 2024-01-01`, `--full`
+- Opciones de la ingesta: `--organ citologia` (solo ese órgano; por defecto, todos),
+  `--source pubmed geo` (solo esas), `--since 2024-01-01`, `--full`
   (ignorar el historial y recargar desde `backfill_since`), `--max-items N`.
 
 **Añadir una fuente**: una clase que herede de `Collector` en `prostata/collectors/`, que devuelva
@@ -407,7 +421,6 @@ config.yaml               qué buscar, de dónde, temas y topes
 docker-compose.yml        los tres servicios y el volumen de datos
 Dockerfile                imagen única para los tres servicios
 .env.example              plantilla de variables (copiar a .env)
-.gitattributes            backup.tar.gz va por Git LFS
 
 prostata/
   collectors/             un archivo por fuente (descarga + lectura de la respuesta)
@@ -434,8 +447,7 @@ app/
 
 | Síntoma | Causa y solución |
 |---|---|
-| `backup.tar.gz` pesa unos pocos bytes | No se bajó el contenido de LFS: `git lfs install && git lfs pull`. |
-| `git lfs pull` falla por cuota | Se agotó el GB mensual de LFS de GitHub. Espera al mes siguiente o copia el archivo con `scp`. |
+| No está `backup.tar.gz` | No va en el repositorio: descárgalo de Google Drive ([2.1](#21-descargar-el-código-y-el-respaldo)). |
 | El dashboard dice que la base no existe | Falta restaurar el respaldo ([2.3](#23-restaurar-la-base)) o el worker aún no crea la base. |
 | Scopus no aparece en los registros del worker | Revisa que la variable se llame exactamente `SCOPUS_API_KEY` y recrea: `docker compose up -d worker`. |
 | Scopus: error 429 | Se agotó la cuota semanal (20.000 peticiones). El worker continúa solo la semana siguiente. |

@@ -1,22 +1,10 @@
-# Configuración del observatorio de próstata.
+# Configuración del observatorio.
 # Cambia aquí qué se busca y de dónde; no hace falta tocar código.
-
-# ---------------------------------------------------------------------------
-# ECUACIÓN DE BÚSQUEDA (una sola, se traduce sola a la sintaxis de cada base)
-#   - Dentro de un bloque: términos unidos con OR.
-#   - Entre bloques: AND.
-#   - exclude: términos con NOT.
-# Ejemplo con dos conceptos (próstata Y inteligencia artificial): descomenta el 2.º bloque.
-# Para datasets (GEO, Zenodo) solo se usa el primer bloque.
-# Ver el resultado: python -m prostata.equations
-# ---------------------------------------------------------------------------
-search:
-  concepts:
-    - [prostate, prostatic, prostatectomy, prostatitis]
-    # - [deep learning, machine learning, artificial intelligence, neural network]
-  exclude: []
-# Descriptores MeSH extra para PubMed (se suman al primer bloque).
-mesh_terms: ["Prostatic Diseases", "Prostate"]
+#
+# Arriba va lo común a todos los órganos/temas (fechas, fuentes, stoplist). Abajo, en `organs:`,
+# lo propio de cada uno. Para agregar uno nuevo copia un bloque de `organs:`, cambia la clave y
+# la ecuación, y reinicia el worker: hace la carga inicial de ese órgano y aparece en el selector
+# del dashboard. Los registros que traen dos búsquedas se guardan una vez, marcados con ambos.
 
 # Desde cuándo se carga el histórico: 1900-01-01 = cualquier fecha.
 # Si lo haces más antiguo que lo ya cargado, el worker descarga solo el tramo que falta.
@@ -58,26 +46,90 @@ sources:
     enabled: true
     max_items: 20000
 
-# Filtros rápidos del dashboard. Cada tema = lista de palabras (coincide cualquiera).
-# Palabras de <=4 letras se buscan como palabra completa (psa, mri, bph...).
-topics:
-  "Diagnóstico y biomarcadores":
-    [PSA, prostate-specific antigen, biomarker, PSMA, PCA3, liquid biopsy, circulating tumor]
-  "Imagen (MRI / PET)":
-    [MRI, mpMRI, multiparametric, PI-RADS, PSMA PET, PET/CT, ultrasound, radiomics]
-  "Histopatología / Gleason":
-    [histopatholog, Gleason, ISUP, biopsy, whole slide, pathology, immunohistochemistry]
-  "Genómica y omics":
-    [genom, transcriptom, RNA-seq, mutation, TCGA, expression profiling, methylation, proteom, single-cell]
-  "Inteligencia artificial":
-    [deep learning, machine learning, artificial intelligence, neural network, convolutional, transformer, foundation model, large language model]
-  "Tratamiento":
-    [prostatectomy, radiotherapy, androgen deprivation, enzalutamide, abiraterone, docetaxel, brachytherapy, active surveillance]
-  "Cáncer resistente a castración":
-    [castration-resistant, castration resistant, CRPC, mCRPC]
-  "Hiperplasia benigna / prostatitis":
-    [benign prostatic hyperplasia, BPH, prostatitis, LUTS, lower urinary tract symptoms]
-
 # Etiquetas MeSH demasiado genéricas: se ocultan del gráfico de palabras clave.
 keyword_stoplist:
   [humans, male, female, animals, mice, adult, aged, middle aged, aged 80 and over, young adult, retrospective studies, prospective studies, follow-up studies, treatment outcome, risk factors]
+
+# ---------------------------------------------------------------------------
+# ÓRGANOS / TEMAS. Cada uno tiene:
+#   name:     nombre en el selector del dashboard.
+#   search:   ecuación de búsqueda (se traduce sola a la sintaxis de cada base).
+#             Dentro de un bloque, términos con OR; entre bloques, AND; exclude, con NOT.
+#             Para datasets (GEO, Zenodo) solo se usa el primer bloque.
+#             Ver el resultado: python -m prostata.equations --organ citologia
+#   mesh_terms:       descriptores MeSH extra para PubMed (se suman al primer bloque).
+#   gdc_primary_site: sitio primario en GDC (vacío o ausente = GDC no corre para este órgano).
+#   cbioportal_match: palabras que identifican sus estudios en cBioPortal (las de <=4 letras,
+#                     como palabra completa o id del tipo de cáncer).
+#   topics:   temas rápidos del filtro lateral y de la vista Temas. Cada tema = lista de
+#             palabras (coincide cualquiera); las de <=4 letras, como palabra completa.
+#   sources:  (opcional) cambia la config común de alguna fuente solo para este órgano.
+# Las claves (prostata, citologia) quedan guardadas en la base: no las cambies después de cargar.
+# ---------------------------------------------------------------------------
+organs:
+  prostata:
+    name: "Próstata"
+    search:
+      concepts:
+        - [prostate, prostatic, prostatectomy, prostatitis]
+        # - [deep learning, machine learning, artificial intelligence, neural network]
+      exclude: []
+    mesh_terms: ["Prostatic Diseases", "Prostate"]
+    gdc_primary_site: ["Prostate Gland"]        # TCGA-PRAD y otros
+    cbioportal_match: [prostat, prad]
+    topics:
+      "Diagnóstico y biomarcadores":
+        [PSA, prostate-specific antigen, biomarker, PSMA, PCA3, liquid biopsy, circulating tumor]
+      "Imagen (MRI / PET)":
+        [MRI, mpMRI, multiparametric, PI-RADS, PSMA PET, PET/CT, ultrasound, radiomics]
+      "Histopatología / Gleason":
+        [histopatholog, Gleason, ISUP, biopsy, whole slide, pathology, immunohistochemistry]
+      "Genómica y omics":
+        [genom, transcriptom, RNA-seq, mutation, TCGA, expression profiling, methylation, proteom, single-cell]
+      "Inteligencia artificial":
+        [deep learning, machine learning, artificial intelligence, neural network, convolutional, transformer, foundation model, large language model]
+      "Tratamiento":
+        [prostatectomy, radiotherapy, androgen deprivation, enzalutamide, abiraterone, docetaxel, brachytherapy, active surveillance]
+      "Cáncer resistente a castración":
+        [castration-resistant, castration resistant, CRPC, mCRPC]
+      "Hiperplasia benigna / prostatitis":
+        [benign prostatic hyperplasia, BPH, prostatitis, LUTS, lower urinary tract symptoms]
+
+  citologia:
+    # Citología ginecológica (cervicouterina): Papanicolaou, citología en base líquida,
+    # clasificación Bethesda y lesiones precursoras que detecta el tamizaje.
+    name: "Citología cervicouterina"
+    search:
+      concepts:
+        - [cervical cytology, cervicovaginal cytology, gynecologic cytology, gynaecologic cytology,
+           Papanicolaou, Pap smear, Pap test, Pap smears, Pap tests, liquid-based cytology,
+           ThinPrep, SurePath, Bethesda system, cervical cancer screening,
+           cervical screening, cervical intraepithelial neoplasia,
+           squamous intraepithelial lesion, squamous intraepithelial lesions,
+           atypical squamous cells, atypical glandular cells]
+      exclude: []
+    # Sin "Vaginal Smears": también abarca frotis del ciclo estral en roedores.
+    mesh_terms: ["Papanicolaou Test", "Uterine Cervical Dysplasia",
+                 "Squamous Intraepithelial Lesions of the Cervix", "Atypical Squamous Cells of the Cervix"]
+    gdc_primary_site: ["Cervix uteri"]           # TCGA-CESC y otros
+    cbioportal_match: [cervical cancer, cervical squamous, cervix, cesc]
+    sources:
+      scopus:
+        enabled: false   # la cuota semanal se la lleva la carga de próstata; actívalo cuando termine
+    topics:
+      "Tamizaje / cribado":
+        [screening, mass screening, screening program, coverage, self-sampling, self-collected, attendance]
+      "VPH":
+        [HPV, human papillomavirus, papillomavirus, HPV testing, co-testing, cotesting, genotyping, HPV16, HPV18]
+      "Citología en base líquida":
+        [liquid-based, liquid based, ThinPrep, SurePath, conventional smear, conventional cytology]
+      "Bethesda y lesiones":
+        [Bethesda, ASC-US, ASCUS, ASC-H, LSIL, HSIL, AGC, atypical squamous, atypical glandular, squamous intraepithelial, CIN2, CIN3]
+      "Colposcopia y biopsia":
+        [colposcopy, colposcopic, biopsy, LEEP, LLETZ, conization, cone biopsy, histolog]
+      "Biomarcadores":
+        [p16, Ki-67, dual stain, dual-stain, methylation, E6/E7, mRNA, biomarker]
+      "Inteligencia artificial y lectura automatizada":
+        [deep learning, machine learning, artificial intelligence, neural network, convolutional, computer-aided, automated screening, whole slide, digital cytology]
+      "Cáncer de cérvix":
+        [cervical cancer, cervical carcinoma, cervical neoplasm, adenocarcinoma in situ, squamous cell carcinoma]

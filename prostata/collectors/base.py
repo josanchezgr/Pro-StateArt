@@ -50,6 +50,11 @@ class Collector(ABC):
         self.http = http or Http(min_interval=self.min_interval)
         self.store = store   # get/set de estado persistente (para retomar cargas largas)
 
+    @classmethod
+    def skip_reason(cls, global_cfg: dict) -> str | None:
+        """Motivo para no correr con esta configuración de órgano (None = sí corre)."""
+        return None
+
     @abstractmethod
     def collect(self, since: date, until: date) -> Iterator[Item]:
         """Genera Items publicados/agregados entre since y until (inclusive)."""

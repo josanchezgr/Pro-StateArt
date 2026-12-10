@@ -24,6 +24,7 @@ SOURCE_LABELS = {
 
 @dataclass(frozen=True)
 class Filters:
+    organ: str | None = None   # órgano/tema (columna organs); None = todos
     kinds: tuple = ()          # ('article', 'dataset'); vacío = todos
     sources: tuple = ()
     date_from: str | None = None
@@ -33,6 +34,9 @@ class Filters:
     exclude: tuple = ()
     topic_terms: tuple = ()    # palabras de los temas rápidos seleccionados (OR)
     added_days: int | None = None   # solo registros agregados en los últimos N días
+
+
+ORGAN_CLAUSE = "(',' || organs || ',') LIKE ?"
 
 
 def _like(term: str):
@@ -47,6 +51,9 @@ def _like(term: str):
 def build_where(f: Filters) -> tuple[str, list]:
     clauses: list[str] = []
     params: list = []
+    if f.organ:
+        clauses.append(ORGAN_CLAUSE)
+        params.append(f"%,{f.organ},%")
     if f.kinds:
         clauses.append(f"kind IN ({','.join('?' * len(f.kinds))})")
         params += list(f.kinds)
@@ -87,13 +94,30 @@ def has_data(conn) -> bool:
         return False
 
 
-def meta(conn) -> dict:
+def organ_counts(conn) -> dict[str, int]:
+    """Registros por órgano/tema (uno que traen dos órganos cuenta en ambos)."""
+    out: Counter = Counter()
+    for s, n in conn.execute("SELECT organs, COUNT(*) FROM items GROUP BY organs"):
+        for x in (s or "").split(","):
+            if x:
+                out[x] += n
+    return dict(out)
+
+
+def meta(conn, organ: str | None = None) -> dict | None:
+    """Fuentes, rango de fechas y última actualización (de un órgano, o de todos). None si vacío."""
+    where, params = build_where(Filters(organ=organ))
+    if conn.execute(f"SELECT 1 FROM items{where} LIMIT 1", params).fetchone() is None:
+        return None
     srcs = Counter()
-    for s, n in conn.execute("SELECT sources, COUNT(*) FROM items GROUP BY sources"):
+    for s, n in conn.execute(f"SELECT sources, COUNT(*) FROM items{where} GROUP BY sources", params):
         for x in s.split(","):
             srcs[x] += n
-    row = conn.execute(f"SELECT MIN({DATE_EFF}) a, MAX({DATE_EFF}) b FROM items").fetchone()
-    last = conn.execute("SELECT MAX(finished) m FROM ingest_runs WHERE status='ok'").fetchone()
+    row = conn.execute(f"SELECT MIN({DATE_EFF}) a, MAX({DATE_EFF}) b FROM items{where}",
+                       params).fetchone()
+    last = conn.execute(
+        "SELECT MAX(finished) m FROM ingest_runs WHERE status='ok'"
+        + (" AND organ=?" if organ else ""), [organ] if organ else []).fetchone()
     return {"sources": sorted(srcs), "source_counts": dict(srcs),
             "min_date": row["a"], "max_date": row["b"], "last_update": last["m"]}
 
@@ -181,8 +205,9 @@ def get_item(conn, item_id: int) -> dict | None:
     return dict(row) if row else None
 
 
-def recent_runs(conn, n: int = 15) -> pd.DataFrame:
+def recent_runs(conn, n: int = 15, organ: str | None = None) -> pd.DataFrame:
     return pd.read_sql_query(
-        "SELECT source AS fuente, started AS inicio, finished AS fin, since AS desde, until AS hasta, "
-        "n_seen AS vistos, n_new AS nuevos, status AS estado, error "
-        "FROM ingest_runs ORDER BY id DESC LIMIT ?", conn, params=[n])
+        "SELECT organ AS organo, source AS fuente, started AS inicio, finished AS fin, "
+        "since AS desde, until AS hasta, n_seen AS vistos, n_new AS nuevos, status AS estado, error "
+        "FROM ingest_runs" + (" WHERE organ=?" if organ else "") + " ORDER BY id DESC LIMIT ?",
+        conn, params=([organ] if organ else []) + [n])
